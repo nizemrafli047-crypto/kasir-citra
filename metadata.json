@@ -1,0 +1,5 @@
+{
+  "name": "CITRA ABADI — Racing POS",
+  "description": "Offline-first point of sale web application for CITRA ABADI with inventory, transactions, receivables, and barcode scanning.",
+  "requestFramePermissions": []
+}
