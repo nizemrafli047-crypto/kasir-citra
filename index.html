@@ -4,6 +4,14 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <meta name="theme-color" content="#ff6b00">
+<meta name="description" content="Aplikasi kasir offline-first CITRA ABADI dengan sinkronisasi cloud otomatis antar-perangkat.">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="CITRA POS">
+<link rel="manifest" href="/manifest.json">
+<link rel="icon" type="image/svg+xml" href="/icon.svg">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <title>CITRA ABADI — Racing POS</title>
 <style>
 :root{
@@ -817,7 +825,7 @@ table.tbl{width:100%;border-collapse:collapse;font-size:13px;min-width:620px}
           <div>
             <div class="card" style="margin-bottom:14px"><h4 style="margin-bottom:6px">☁️ Database Pusat</h4>
               <p style="font-size:11.5px;color:var(--mu);line-height:1.6;margin-bottom:12px">Offline tetap jalan. Saat online, perubahan dikirim & digabung tanpa bentrok.</p>
-              <div class="fg"><label>Provider</label><select class="inp" id="syncProvider" onchange="renderSyncFields()"><option value="off">Off — Lokal saja</option><option value="local">Server Laptop Utama</option><option value="supabase">Supabase</option><option value="firebase">Firebase RTDB</option></select></div>
+              <div class="fg"><label>Provider</label><select class="inp" id="syncProvider" onchange="renderSyncFields()"><option value="cloud">Cloud PostgreSQL (Otomatis)</option><option value="supabase">Supabase (Eksternal)</option><option value="local">Server Lokal (LAN)</option><option value="firebase">Firebase RTDB</option><option value="off">Off — Lokal saja</option></select></div>
               <div id="syncFields"></div>
               <div class="fg"><label>Nama Perangkat</label><input class="inp" id="syncDevice" placeholder="Kasir Depan"></div>
               <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn btn-primary btn-sm" onclick="saveSyncCfg()">💾 Simpan</button><button class="btn btn-neon btn-sm" onclick="testSync()">🔌 Tes</button><button class="btn btn-outline btn-sm" onclick="syncNow(true)">🔄 Sinkron</button></div>
@@ -871,6 +879,7 @@ table.tbl{width:100%;border-collapse:collapse;font-size:13px;min-width:620px}
 </div></div>
 <div id="receiptArea"></div>
 
+<script src="/cloud-auth.js"></script>
 <script>
 'use strict';
 /* ============ UTIL ============ */
@@ -988,8 +997,8 @@ function gripUp(){if(!grip)return;grip=null;var g=$('cartGrip');if(g)g.classList
 /* ============ STATE ============ */
 var db=null,S=null,currentUser=null,page='kasir',outbox=[];
 var SYNCVAULT_URL='https://ais-pre-qyegi53nopndc72ypkfvxs-1032200798404.asia-northeast1.run.app/api/rtdb';
-var syncCfg={provider:'firebase',url:SYNCVAULT_URL,key:'',room:'citra-abadi',device:'',deviceId:uid('dev'),lastPull:0,lastSync:0};
-var syncState={status:'local',busy:false};
+var syncCfg={provider:'cloud',url:'',key:'',room:'citra-abadi',device:'',deviceId:uid('dev'),lastPull:0,lastSeq:0,lastSync:0};
+var syncState={status:'local',busy:false,cloudUser:null};
 function idbOpen(){return new Promise(function(res){try{var rq=indexedDB.open('citra_pos_v7',1);rq.onupgradeneeded=function(e){var d=e.target.result;if(!d.objectStoreNames.contains('kv'))d.createObjectStore('kv');};rq.onsuccess=function(e){db=e.target.result;res(true);};rq.onerror=function(){res(false);};}catch(e){res(false);}});}
 function idbSet(k,v){return new Promise(function(res){if(!db)return res(false);try{var tx=db.transaction('kv','readwrite');tx.objectStore('kv').put(v,k);tx.oncomplete=function(){res(true);};tx.onerror=function(){res(false);};}catch(e){res(false);}});}
 function idbGet(k){return new Promise(function(res){if(!db)return res(null);try{var tx=db.transaction('kv','readonly');var rq=tx.objectStore('kv').get(k);rq.onsuccess=function(){res(rq.result||null);};rq.onerror=function(){res(null);};}catch(e){res(null);}});}
@@ -1010,7 +1019,7 @@ function seed(){
     ['p12','8996006002','Spion Racing CNC','Aksesoris',42000,68000,62000,2,4,'F2','UD Terang Jaya'],
     ['p13','8997007001','Minyak Goreng 2L','Sembako',28000,37000,35000,6,20,'G1','CV Sumber Rejeki'],
     ['p14','8997007002','Garam Dapur 500gr','Sembako',2500,4000,3600,12,60,'G2','CV Sumber Rejeki']
-  ].map(function(a){return {id:a[0],sku:a[1],name:a[2],cat:a[3],image:'',buyPrice:a[4],prevBuyPrice:a[4],buyChangedAt:0,sellPrice:a[5],wholesalePrice:a[6],wholesaleMin:a[7],stock:a[8],rack:a[9],supplier:a[10],updatedAt:now};});
+  ].map(function(a){return {id:a[0],sku:a[1],name:a[2],cat:a[3],image:'',buyPrice:a[4],prevBuyPrice:a[4],buyChangedAt:0,sellPrice:a[5],wholesalePrice:a[6],wholesaleMin:a[7],stock:a[8],rack:a[9],supplier:a[10],updatedAt:1};});
   var tx=[],names=['Bengkel Speed','Rudi Racing','Warung Bu Siti','Toko Jaya Motor',''];
   for(var i=0;i<26;i++){
     var day=Math.floor(Math.random()*55),d=new Date(now-day*86400000-Math.floor(Math.random()*8)*3600000);
@@ -1022,42 +1031,42 @@ function seed(){
     var meth=Math.random()<0.68?'cash':(Math.random()<0.6?'qris':'credit');
     var pay=meth==='cash'?Math.ceil(sub/50000)*50000:sub;
     var cn=meth==='credit'?names[Math.floor(Math.random()*4)]:names[Math.floor(Math.random()*5)];
-    tx.push({id:'TX'+(2000+i),datetime:d.toISOString(),cashier:Math.random()<0.6?'Admin Utama':'Kasir 1',items:items,subtotal:sub,discount:0,tax:0,taxRate:0,total:sub,pay:pay,change:pay-sub,method:meth,customerName:cn,printFormat:'r58',updatedAt:d.getTime()});
+    tx.push({id:'TX'+(2000+i),datetime:d.toISOString(),cashier:Math.random()<0.6?'Admin Utama':'Kasir 1',items:items,subtotal:sub,discount:0,tax:0,taxRate:0,total:sub,pay:pay,change:pay-sub,method:meth,customerName:cn,printFormat:'r58',updatedAt:1});
   }
   tx.sort(function(a,b){return new Date(b.datetime)-new Date(a.datetime);});
   return {
-    store:{name:'CITRA ABADI',address:'Jl. Racing No. 17, Jakarta',phone:'0812-3456-7890',footer:'Terima kasih — gaspol terus! 🏁',logo:'',updatedAt:now},
-    settings:{taxRate:0,discountEnabled:true,creditEnabled:true,wholesaleEnabled:true,autoPrint:true,printFormat:'r58',criticalThreshold:5,beep:true,autoMonthlyReport:true,lastAutoReportMonth:'',updatedAt:now},
-    users:[{username:'admin',name:'Admin Utama',pin:'123456',role:'admin'},{username:'kasir',name:'Kasir 1',pin:'111111',role:'kasir'}],
+    store:{name:'CITRA ABADI',address:'Jl. Racing No. 17, Jakarta',phone:'0812-3456-7890',footer:'Terima kasih — gaspol terus! 🏁',logo:'',updatedAt:1},
+    settings:{taxRate:0,discountEnabled:true,creditEnabled:true,wholesaleEnabled:true,autoPrint:true,printFormat:'r58',criticalThreshold:5,beep:true,autoMonthlyReport:true,lastAutoReportMonth:'',updatedAt:1},
+    users:[{id:'u:admin',username:'admin',name:'Admin Utama',pin:'123456',role:'admin',updatedAt:1},{id:'u:kasir',username:'kasir',name:'Kasir 1',pin:'111111',role:'kasir',updatedAt:1}],
     categories:['Ban','Oli','Rem','Kelistrikan','Drivetrain','Aksesoris','Sembako'],views:[],reports:[],
     products:P,transactions:tx,
     receivables:[
-      {id:'R1',customerName:'Bengkel Speed',amount:150000,txId:'TX2000',datetime:new Date(now-86400000).toISOString(),paid:false,paidDate:null,note:'Bayar minggu depan',updatedAt:now},
-      {id:'R2',customerName:'Rudi Racing',amount:275000,txId:'TX2001',datetime:new Date(now-6*86400000).toISOString(),paid:false,paidDate:null,note:'',updatedAt:now},
-      {id:'R3',customerName:'Bengkel Speed',amount:90000,txId:'TX1999',datetime:new Date(now-40*86400000).toISOString(),paid:true,paidDate:new Date(now-30*86400000).toISOString(),note:'Lunas tunai',updatedAt:now}
+      {id:'R1',customerName:'Bengkel Speed',amount:150000,txId:'TX2000',datetime:new Date(now-86400000).toISOString(),paid:false,paidDate:null,note:'Bayar minggu depan',updatedAt:1},
+      {id:'R2',customerName:'Rudi Racing',amount:275000,txId:'TX2001',datetime:new Date(now-6*86400000).toISOString(),paid:false,paidDate:null,note:'',updatedAt:1},
+      {id:'R3',customerName:'Bengkel Speed',amount:90000,txId:'TX1999',datetime:new Date(now-40*86400000).toISOString(),paid:true,paidDate:new Date(now-30*86400000).toISOString(),note:'Lunas tunai',updatedAt:1}
     ],
     settlements:[
-      {id:'S1',date:dstr(new Date(now-86400000)),datetime:new Date(now-86400000).toISOString(),cashier:'Admin Utama',expectedCash:470000,countedCash:475000,deposit:400000,opex:25000,difference:30000,remaining:75000,revenue:495000,modal:330000,netProfit:140000,note:'Setoran sore',updatedAt:now-86400000},
-      {id:'S2',date:dstr(new Date(now-9*86400000)),datetime:new Date(now-9*86400000).toISOString(),cashier:'Kasir 1',expectedCash:310000,countedCash:305000,deposit:250000,opex:15000,difference:-20000,remaining:55000,revenue:325000,modal:210000,netProfit:100000,note:'Selisih kurang',updatedAt:now-9*86400000},
-      {id:'S3',date:dstr(new Date(now-34*86400000)),datetime:new Date(now-34*86400000).toISOString(),cashier:'Admin Utama',expectedCash:520000,countedCash:520000,deposit:450000,opex:30000,difference:30000,remaining:70000,revenue:550000,modal:360000,netProfit:160000,note:'Tutup bulan',updatedAt:now-34*86400000}
+      {id:'S1',date:dstr(new Date(now-86400000)),datetime:new Date(now-86400000).toISOString(),cashier:'Admin Utama',expectedCash:470000,countedCash:475000,deposit:400000,opex:25000,difference:30000,remaining:75000,revenue:495000,modal:330000,netProfit:140000,note:'Setoran sore',updatedAt:1},
+      {id:'S2',date:dstr(new Date(now-9*86400000)),datetime:new Date(now-9*86400000).toISOString(),cashier:'Kasir 1',expectedCash:310000,countedCash:305000,deposit:250000,opex:15000,difference:-20000,remaining:55000,revenue:325000,modal:210000,netProfit:100000,note:'Selisih kurang',updatedAt:1},
+      {id:'S3',date:dstr(new Date(now-34*86400000)),datetime:new Date(now-34*86400000).toISOString(),cashier:'Admin Utama',expectedCash:520000,countedCash:520000,deposit:450000,opex:30000,difference:30000,remaining:70000,revenue:550000,modal:360000,netProfit:160000,note:'Tutup bulan',updatedAt:1}
     ],
     customers:[
-      {id:'C1',name:'Bengkel Speed',nip:'NIP-001',phone:'0813-1111-2222',rek:'BCA 1234567890',updatedAt:now},
-      {id:'C2',name:'Rudi Racing',nip:'NIP-002',phone:'0857-3333-4444',rek:'BRI 0987654321',updatedAt:now},
-      {id:'C3',name:'Warung Bu Siti',nip:'NIP-003',phone:'0821-5555-6666',rek:'Mandiri 1122334455',updatedAt:now},
-      {id:'C4',name:'Toko Jaya Motor',nip:'NIP-004',phone:'0896-7777-8888',rek:'BNI 5566778899',updatedAt:now}
+      {id:'C1',name:'Bengkel Speed',nip:'NIP-001',phone:'0813-1111-2222',rek:'BCA 1234567890',updatedAt:1},
+      {id:'C2',name:'Rudi Racing',nip:'NIP-002',phone:'0857-3333-4444',rek:'BRI 0987654321',updatedAt:1},
+      {id:'C3',name:'Warung Bu Siti',nip:'NIP-003',phone:'0821-5555-6666',rek:'Mandiri 1122334455',updatedAt:1},
+      {id:'C4',name:'Toko Jaya Motor',nip:'NIP-004',phone:'0896-7777-8888',rek:'BNI 5566778899',updatedAt:1}
     ],
     suppliers:[
-      {id:'SUP1',name:'CV Maju Jaya',phone:'021-555-0001',address:'Jakarta Barat',note:'Ban & ban dalam',updatedAt:now},
-      {id:'SUP2',name:'PT Lubrikindo',phone:'021-555-0002',address:'Tangerang',note:'Oli semua merek',updatedAt:now},
-      {id:'SUP3',name:'CV Sumber Rejeki',phone:'021-555-0003',address:'Bekasi',note:'Sembako & kebutuhan warung',updatedAt:now}
+      {id:'SUP1',name:'CV Maju Jaya',phone:'021-555-0001',address:'Jakarta Barat',note:'Ban & ban dalam',updatedAt:1},
+      {id:'SUP2',name:'PT Lubrikindo',phone:'021-555-0002',address:'Tangerang',note:'Oli semua merek',updatedAt:1},
+      {id:'SUP3',name:'CV Sumber Rejeki',phone:'021-555-0003',address:'Bekasi',note:'Sembako & kebutuhan warung',updatedAt:1}
     ],
     stockIn:[
-      {id:'M1',datetime:new Date(now-172800000).toISOString(),productId:'p1',sku:'8991001001',name:'Ban Luar Racing Ring 17',supplier:'CV Maju Jaya',buyPrice:180000,prevBuyPrice:0,qty:24,status:'baru',updatedAt:now-172800000},
-      {id:'M2',datetime:new Date(now-36000000).toISOString(),productId:'p1',sku:'8991001001',name:'Ban Luar Racing Ring 17',supplier:'CV Maju Jaya',buyPrice:185000,prevBuyPrice:180000,qty:12,status:'naik',updatedAt:now-36000000},
-      {id:'M3',datetime:new Date(now-7200000).toISOString(),productId:'p3',sku:'8992002001',name:'Oli Mesin Sport 1L',supplier:'PT Lubrikindo',buyPrice:48000,prevBuyPrice:52000,qty:24,status:'turun',updatedAt:now-7200000},
-      {id:'M4',datetime:new Date(now-8*86400000).toISOString(),productId:'p13',sku:'8997007001',name:'Minyak Goreng 2L',supplier:'CV Sumber Rejeki',buyPrice:28000,prevBuyPrice:26500,qty:20,status:'naik',updatedAt:now-8*86400000},
-      {id:'M5',datetime:new Date(now-35*86400000).toISOString(),productId:'p14',sku:'8997007002',name:'Garam Dapur 500gr',supplier:'CV Sumber Rejeki',buyPrice:2500,prevBuyPrice:0,qty:60,status:'baru',updatedAt:now-35*86400000}
+      {id:'M1',datetime:new Date(now-172800000).toISOString(),productId:'p1',sku:'8991001001',name:'Ban Luar Racing Ring 17',supplier:'CV Maju Jaya',buyPrice:180000,prevBuyPrice:0,qty:24,status:'baru',updatedAt:1},
+      {id:'M2',datetime:new Date(now-36000000).toISOString(),productId:'p1',sku:'8991001001',name:'Ban Luar Racing Ring 17',supplier:'CV Maju Jaya',buyPrice:185000,prevBuyPrice:180000,qty:12,status:'naik',updatedAt:1},
+      {id:'M3',datetime:new Date(now-7200000).toISOString(),productId:'p3',sku:'8992002001',name:'Oli Mesin Sport 1L',supplier:'PT Lubrikindo',buyPrice:48000,prevBuyPrice:52000,qty:24,status:'turun',updatedAt:1},
+      {id:'M4',datetime:new Date(now-8*86400000).toISOString(),productId:'p13',sku:'8997007001',name:'Minyak Goreng 2L',supplier:'CV Sumber Rejeki',buyPrice:28000,prevBuyPrice:26500,qty:20,status:'naik',updatedAt:1},
+      {id:'M5',datetime:new Date(now-35*86400000).toISOString(),productId:'p14',sku:'8997007002',name:'Garam Dapur 500gr',supplier:'CV Sumber Rejeki',buyPrice:2500,prevBuyPrice:0,qty:60,status:'baru',updatedAt:1}
     ]
   };
 }
@@ -1067,6 +1076,7 @@ function normalize(d){
   d.settings=Object.assign(base.settings,d.settings||{});
   ['users','categories','views','reports','products','transactions','receivables','settlements','customers','suppliers','stockIn'].forEach(function(k){if(!Array.isArray(d[k]))d[k]=base[k];});
   if(!d.users.length)d.users=base.users;
+  d.users.forEach(function(u){if(!u.id)u.id='u:'+String(u.username||'');if(!u.updatedAt)u.updatedAt=1;});
   d.transactions.forEach(function(t){
     if(!Array.isArray(t.items))t.items=[];
     var itemTotal=t.items.reduce(function(sum,i){return sum+(Number(i.price)||0)*(Number(i.qty)||0);},0);
@@ -1075,8 +1085,8 @@ function normalize(d){
     if(t.tax==null||!isFinite(Number(t.tax)))t.tax=0;
     if(t.total==null||!isFinite(Number(t.total)))t.total=Math.max(0,Number(t.subtotal)-Number(t.discount)+Number(t.tax));
   });
-  d.products.forEach(function(p){if(p.image===undefined)p.image='';if(p.prevBuyPrice===undefined)p.prevBuyPrice=p.buyPrice||0;if(!p.buyChangedAt)p.buyChangedAt=0;if(!p.updatedAt)p.updatedAt=Date.now();});
-  d.stockIn.forEach(function(m){if(!m.updatedAt)m.updatedAt=new Date(m.datetime).getTime()||Date.now();if(!m.productId){var pp=d.products.find(function(x){return x.sku===m.sku;});m.productId=pp?pp.id:'';}});
+  d.products.forEach(function(p){if(p.image===undefined)p.image='';if(p.prevBuyPrice===undefined)p.prevBuyPrice=p.buyPrice||0;if(!p.buyChangedAt)p.buyChangedAt=0;if(!p.updatedAt)p.updatedAt=1;});
+  d.stockIn.forEach(function(m){if(!m.updatedAt)m.updatedAt=new Date(m.datetime).getTime()||1;if(!m.productId){var pp=d.products.find(function(x){return x.sku===m.sku;});m.productId=pp?pp.id:'';}});
   return d;
 }
 function saveLocal(){
@@ -1086,61 +1096,122 @@ function saveLocal(){
   idbSet('state',S);idbSet('outbox',outbox);
 }
 function persist(){saveLocal();scheduleSync();paintSyncPill();}
+function requestBgSync(){
+  try{if(window.__SW_REG&&window.__SW_REG.sync)window.__SW_REG.sync.register('pos-sync').catch(function(){});}catch(e){}
+}
 function track(entity,rec,deleted){
   var now=Date.now();if(!deleted)rec.updatedAt=now;
   var payload=deleted?{id:rec.id}:JSON.parse(JSON.stringify(rec));
   outbox.push({opId:uid('op'),id:entity+':'+rec.id,entity:entity,recordId:rec.id,payload:payload,updated_at:deleted?now:(rec.updatedAt||now),deleted:!!deleted,device:syncCfg.deviceId});
   if(outbox.length>4000)outbox=outbox.slice(-4000);
+  if(!navigator.onLine)requestBgSync();
 }
 function trackMeta(key,obj){obj.updatedAt=Date.now();outbox.push({opId:uid('op'),id:'meta:'+key,entity:'meta',recordId:key,payload:JSON.parse(JSON.stringify(obj)),updated_at:obj.updatedAt,deleted:false,device:syncCfg.deviceId});}
 
 /* ============ SYNC ============ */
-function loadSyncCfg(){try{var r=localStorage.getItem(LS_SYNC);if(r){var p=JSON.parse(r);syncCfg=Object.assign(syncCfg,p);if(syncCfg.provider==='firebase'&&!syncCfg.url)syncCfg.url=SYNCVAULT_URL;}}catch(e){}}
+function loadSyncCfg(){try{var r=localStorage.getItem(LS_SYNC);if(r){var p=JSON.parse(r);syncCfg=Object.assign(syncCfg,p);if(syncCfg.provider==='firebase'&&!syncCfg.key){syncCfg.provider='cloud';syncCfg.url='';}if(typeof syncCfg.lastSeq!=='number'||!isFinite(syncCfg.lastSeq))syncCfg.lastSeq=0;}}catch(e){}}
 function saveSyncCfgLocal(){try{localStorage.setItem(LS_SYNC,JSON.stringify(syncCfg));}catch(e){}}
 function paintSyncPill(){
   var p=$('syncPill');if(!p)return;var pend=outbox.length;
   if(syncCfg.provider==='off'){p.className='sync-pill';p.textContent='● Lokal';return;}
   if(!navigator.onLine){p.className='sync-pill pending';p.textContent='⏸ Offline'+(pend?' · '+pend:'');return;}
+  if(syncCfg.provider==='cloud'&&!syncState.cloudUser){p.className='sync-pill pending';p.textContent='🔒 Masuk Cloud'+(pend?' · '+pend:'');return;}
   if(syncState.busy){p.className='sync-pill syncing';p.textContent='⟳ Sinkron…';return;}
-  if(syncState.status==='error'){p.className='sync-pill error';p.textContent='⚠ Error';return;}
+  if(syncState.status==='error'){p.className='sync-pill error';p.textContent='⚠ Error'+(pend?' · '+pend:'');return;}
   if(pend){p.className='sync-pill pending';p.textContent='↑ '+pend;return;}
-  p.className='sync-pill online';p.textContent='● Tersinkron';
+  p.className='sync-pill online';p.textContent=syncCfg.provider==='cloud'?'● Cloud':'● Tersinkron';
 }
 function sbHeaders(){return {'apikey':syncCfg.key,'Authorization':'Bearer '+syncCfg.key,'Content-Type':'application/json'};}
 function localHeaders(){var h={'Content-Type':'application/json'};if(syncCfg.key)h['x-pos-secret']=syncCfg.key;if(syncCfg.device)h['X-Device-Name']=syncCfg.device;return h;}
 function localBase(){return String(syncCfg.url||location.origin).replace(/\/+$/,'').replace(/\/api\/rtdb.*$/i,'');}
 function rtdbBase(){return String(syncCfg.url||'').trim().replace(/\/+$/,'').replace(/\/rooms\/.*$/i,'').replace(/\.json$/i,'');}
 function rtdbHeaders(){var h={'Content-Type':'application/json'};if(syncCfg.device)h['X-Device-Name']=syncCfg.device;return h;}
+async function readHttpError(res){
+  try{var j=await res.json();if(j&&(j.error||j.message))return j.error||j.message;}catch(e){}
+  return 'HTTP '+res.status;
+}
 async function pullServer(){
-  if(syncCfg.provider==='local'){var r=await fetch(localBase()+'/api/records?room='+encodeURIComponent(syncCfg.room)+'&since='+(syncCfg.lastPull||0)+'&device='+encodeURIComponent(syncCfg.deviceId),{headers:localHeaders()});if(!r.ok)throw new Error('HTTP '+r.status);var j=await r.json();if(j.error)throw new Error(j.error);return j.rows||[];}
-  if(syncCfg.provider==='supabase'){var r2=await fetch(syncCfg.url.replace(/\/+$/,'')+'/rest/v1/pos_records?room=eq.'+encodeURIComponent(syncCfg.room)+'&updated_at=gt.'+syncCfg.lastPull+'&order=updated_at.asc&limit=2000',{headers:sbHeaders()});if(!r2.ok)throw new Error('HTTP '+r2.status);return await r2.json();}
-  if(syncCfg.provider==='firebase'){var u=rtdbBase()+'/rooms/'+encodeURIComponent(syncCfg.room)+'/records.json'+(syncCfg.key?'?auth='+encodeURIComponent(syncCfg.key):'');var r3=await fetch(u,{headers:rtdbHeaders()});if(!r3.ok)throw new Error('HTTP '+r3.status);var j3=await r3.json(),arr=[];if(j3)for(var k in j3){var row=j3[k];if(row&&row.updated_at>syncCfg.lastPull)arr.push(row);}arr.sort(function(a,b){return a.updated_at-b.updated_at;});return arr;}
-  return [];
+  if(syncCfg.provider==='cloud'){
+    if(!window.CloudAuth)throw new Error('Modul autentikasi belum siap.');
+    var all=[],seq=syncCfg.lastSeq||0,more=true,guard=0;
+    while(more&&guard<30){
+      guard++;
+      var rc=await window.CloudAuth.authFetch('/api/records?room='+encodeURIComponent(syncCfg.room)+'&since='+seq+'&limit=500');
+      if(!rc.ok)throw new Error(await readHttpError(rc));
+      var jc=await rc.json();
+      if(jc.error)throw new Error(jc.error);
+      var part=Array.isArray(jc.rows)?jc.rows:[];
+      if(part.length)all=all.concat(part);
+      if(typeof jc.nextSeq==='number'&&jc.nextSeq>seq)seq=jc.nextSeq;
+      more=!!jc.hasMore&&part.length>0;
+    }
+    return {rows:all,nextSeq:seq};
+  }
+  if(syncCfg.provider==='local'){var r=await fetch(localBase()+'/api/records?room='+encodeURIComponent(syncCfg.room)+'&since='+(syncCfg.lastPull||0)+'&device='+encodeURIComponent(syncCfg.deviceId),{headers:localHeaders()});if(!r.ok)throw new Error(await readHttpError(r));var j=await r.json();if(j.error)throw new Error(j.error);return {rows:j.rows||[]};}
+  if(syncCfg.provider==='supabase'){
+    var allSb=[],cursor=syncCfg.lastPull||0,moreSb=true,gSb=0;
+    while(moreSb&&gSb<15){
+      gSb++;
+      var r2=await fetch(syncCfg.url.replace(/\/+$/,'')+'/rest/v1/pos_records?room=eq.'+encodeURIComponent(syncCfg.room)+'&updated_at=gt.'+cursor+'&order=updated_at.asc&limit=1000',{headers:sbHeaders()});
+      if(!r2.ok)throw new Error(await readHttpError(r2));
+      var p2=await r2.json();
+      if(!Array.isArray(p2)||!p2.length)break;
+      allSb=allSb.concat(p2);
+      var lastTs=Number(p2[p2.length-1].updated_at)||cursor;
+      if(lastTs<=cursor||p2.length<1000)moreSb=false;
+      cursor=lastTs;
+    }
+    return {rows:allSb};
+  }
+  if(syncCfg.provider==='firebase'){var u=rtdbBase()+'/rooms/'+encodeURIComponent(syncCfg.room)+'/records.json'+(syncCfg.key?'?auth='+encodeURIComponent(syncCfg.key):'');var r3=await fetch(u,{headers:rtdbHeaders()});if(!r3.ok)throw new Error(await readHttpError(r3));var j3=await r3.json(),arr=[];if(j3)for(var k in j3){var row=j3[k];if(row&&row.updated_at>syncCfg.lastPull)arr.push(row);}arr.sort(function(a,b){return a.updated_at-b.updated_at;});return {rows:arr};}
+  return {rows:[]};
 }
 async function pushServer(rows,onBatch){
-  if(!rows.length)return;
-  var CHUNK=150;
+  if(!rows.length)return {conflicts:0};
+  var CHUNK=100,conflicts=0;
+  if(syncCfg.provider==='cloud'){
+    if(!window.CloudAuth)throw new Error('Modul autentikasi belum siap.');
+    for(var ic=0;ic<rows.length;ic+=CHUNK){
+      var partC=rows.slice(ic,ic+CHUNK);
+      var rc=await window.CloudAuth.authFetch('/api/records',{method:'POST',body:JSON.stringify({room:syncCfg.room,rows:partC,deviceId:syncCfg.deviceId,deviceName:syncCfg.device||''})});
+      if(!rc.ok)throw new Error(await readHttpError(rc));
+      var jc=await rc.json();
+      if(jc.error)throw new Error(jc.error);
+      if(Array.isArray(jc.conflictIds)&&jc.conflictIds.length)conflicts+=jc.conflictIds.length;
+      if(onBatch)onBatch(partC,ic+partC.length,rows.length);
+    }
+    return {conflicts:conflicts};
+  }
   if(syncCfg.provider==='local'){
     for(var i=0;i<rows.length;i+=CHUNK){
       var part=rows.slice(i,i+CHUNK);
       var r=await fetch(localBase()+'/api/records',{method:'POST',headers:localHeaders(),body:JSON.stringify({room:syncCfg.room,rows:part,deviceId:syncCfg.deviceId,deviceName:syncCfg.device||''})});
-      if(!r.ok)throw new Error('HTTP '+r.status);
+      if(!r.ok)throw new Error(await readHttpError(r));
       var j=await r.json();if(j.error)throw new Error(j.error);
       if(onBatch)onBatch(part,i+part.length,rows.length);
     }
-    return;
+    return {conflicts:0};
   }
-  if(syncCfg.provider==='supabase'){var r2=await fetch(syncCfg.url.replace(/\/+$/,'')+'/rest/v1/pos_records?on_conflict=id',{method:'POST',headers:Object.assign(sbHeaders(),{'Prefer':'resolution=merge-duplicates,return=minimal'}),body:JSON.stringify(rows)});if(!r2.ok)throw new Error('HTTP '+r2.status);if(onBatch)onBatch(rows,rows.length,rows.length);return;}
+  if(syncCfg.provider==='supabase'){
+    for(var is=0;is<rows.length;is+=CHUNK){
+      var partS=rows.slice(is,is+CHUNK);
+      var r2=await fetch(syncCfg.url.replace(/\/+$/,'')+'/rest/v1/pos_records?on_conflict=id',{method:'POST',headers:Object.assign(sbHeaders(),{'Prefer':'resolution=merge-duplicates,return=minimal'}),body:JSON.stringify(partS)});
+      if(!r2.ok)throw new Error(await readHttpError(r2));
+      if(onBatch)onBatch(partS,is+partS.length,rows.length);
+    }
+    return {conflicts:0};
+  }
   if(syncCfg.provider==='firebase'){
     var u=rtdbBase()+'/rooms/'+encodeURIComponent(syncCfg.room)+'/records.json'+(syncCfg.key?'?auth='+encodeURIComponent(syncCfg.key):'');
     for(var i2=0;i2<rows.length;i2+=CHUNK){
       var part2=rows.slice(i2,i2+CHUNK);
       var body={};part2.forEach(function(x){body[x.id]=x;});
       var r3=await fetch(u,{method:'PATCH',headers:rtdbHeaders(),body:JSON.stringify(body)});
-      if(!r3.ok)throw new Error('HTTP '+r3.status);
+      if(!r3.ok)throw new Error(await readHttpError(r3));
       if(onBatch)onBatch(part2,i2+part2.length,rows.length);
     }
   }
+  return {conflicts:0};
 }
 function applyServerRow(row){
   var ent=row.entity,id=row.recordId,payload=row.payload||{};
@@ -1160,48 +1231,97 @@ function refreshCurrentPage(){
   else if(page==='setoran')renderSetoran();else if(page==='transaksi')renderTransaksi();
   else if(page==='kritis')renderKritis();else if(page==='pelanggan')renderPelanggan();
   else if(page==='suplayer')renderSuplayer();else if(page==='laporan')renderReport();
+  else if(page==='pengaturan'){renderUsers();renderSyncStatus();}
 }
 var syncTimer=null;
-function scheduleSync(){if(syncCfg.provider==='off')return;clearTimeout(syncTimer);syncTimer=setTimeout(function(){syncNow(false);},1400);}
+function scheduleSync(){if(syncCfg.provider==='off')return;clearTimeout(syncTimer);syncTimer=setTimeout(function(){syncNow(false);},1200);}
 async function syncNow(manual){
   if(syncCfg.provider==='off'){if(manual)toast('Aktifkan provider dulu','warning');return;}
   if(syncState.busy)return;
-  if(!navigator.onLine){if(manual)toast('Offline — perubahan aman di antrean','warning');paintSyncPill();return;}
-  if(!syncCfg.url){if(manual)toast('URL server belum diisi','error');return;}
+  if(!navigator.onLine){if(manual)toast('Offline — perubahan aman di antrean','warning');paintSyncPill();requestBgSync();return;}
+  if(syncCfg.provider==='cloud'){
+    if(!window.CloudAuth)return;
+    await window.CloudAuth.ready;
+    syncState.cloudUser=window.CloudAuth.getUser();
+    if(!syncState.cloudUser){if(manual)toast('Masuk akun Google Cloud di Pengaturan dulu','warning');paintSyncPill();renderSyncStatus();return;}
+  }
+  if(syncCfg.provider!=='cloud'&&!syncCfg.url){if(manual)toast('URL server belum diisi','error');return;}
   if(syncCfg.provider==='firebase'&&!syncCfg.key){if(manual)toast('Auth Token SyncVault Cloud belum diisi','warning');syncState.status='local';paintSyncPill();renderSyncStatus();return;}
   syncState.busy=true;paintSyncPill();
   try{
-    var rows=await pullServer();rows.forEach(applyServerRow);
-    if(rows.length){syncCfg.lastPull=Math.max(syncCfg.lastPull,rows[rows.length-1].updated_at||0);afterMerge();saveLocal();}
+    var pulled=await pullServer();
+    var rows=pulled.rows||[];
+    rows.forEach(applyServerRow);
+    if(typeof pulled.nextSeq==='number'&&pulled.nextSeq>(syncCfg.lastSeq||0))syncCfg.lastSeq=pulled.nextSeq;
+    if(rows.length){syncCfg.lastPull=Math.max(syncCfg.lastPull||0,rows[rows.length-1].updated_at||0);afterMerge();saveLocal();}
     if(outbox.length){
       var snapshot=outbox.slice();
       var payloadRows=snapshot.map(function(o){return {id:o.id,room:syncCfg.room,entity:o.entity,recordId:o.recordId,payload:o.payload,updated_at:o.updated_at,deleted:o.deleted,device:syncCfg.device};});
       var pushedOpIds={};
       var idx=0;
-      await pushServer(payloadRows,function(part,done,total){
+      var pushRes=await pushServer(payloadRows,function(part,done,total){
         for(var j=0;j<part.length;j++){var orig=snapshot[idx++];if(orig&&orig.opId)pushedOpIds[orig.opId]=true;}
         outbox=outbox.filter(function(o){return !pushedOpIds[o.opId];});
         saveLocal();renderSyncStatus();
-        if(manual&&total>150)toast('Mengirim antrean: '+done+'/'+total,'info');
+        if(manual&&total>100)toast('Mengirim antrean: '+done+'/'+total,'info');
       });
+      if(pushRes&&pushRes.conflicts>0){
+        var rePull=await pullServer();
+        var rRows=rePull.rows||[];
+        rRows.forEach(applyServerRow);
+        if(typeof rePull.nextSeq==='number'&&rePull.nextSeq>(syncCfg.lastSeq||0))syncCfg.lastSeq=rePull.nextSeq;
+        if(rRows.length){afterMerge();saveLocal();}
+      }
     }
     syncCfg.lastSync=Date.now();syncState.status='ok';saveSyncCfgLocal();saveLocal();
     if(manual)toast('Sinkronisasi berhasil ✓');
   }catch(e){syncState.status='error';if(manual)toast('Sync gagal: '+e.message,'error');}
   finally{syncState.busy=false;paintSyncPill();renderSyncStatus();}
 }
+async function cloudSignIn(){
+  if(!window.CloudAuth){toast('Modul Cloud belum siap','error');return;}
+  try{
+    var u=await window.CloudAuth.signIn();
+    syncState.cloudUser=u;
+    syncCfg.provider='cloud';
+    saveSyncCfgLocal();
+    renderSyncFields();paintSyncPill();renderSyncStatus();
+    toast('Masuk sebagai '+(u&&u.email?u.email:'Akun Cloud')+' ✓');
+    syncNow(true);
+  }catch(e){
+    var msg=e&&e.message?e.message:'Gagal masuk';
+    if(/popup-closed-by-user/i.test(msg))return;
+    toast('Login Cloud gagal: '+msg,'error');
+  }
+}
+async function cloudSignOut(){
+  if(!window.CloudAuth)return;
+  if(!confirm('Putuskan akun Google Cloud dari perangkat ini? Data lokal tetap aman.'))return;
+  await window.CloudAuth.signOut();
+  syncState.cloudUser=null;
+  renderSyncFields();paintSyncPill();renderSyncStatus();
+  toast('Akun Cloud diputuskan');
+}
 async function testSync(){
   saveSyncCfg();
   if(syncCfg.provider==='off'){toast('Pilih provider dulu','warning');return;}
   try{
-    if(syncCfg.provider==='local'){var r=await fetch(localBase()+'/api/health',{headers:localHeaders()});if(!r.ok)throw new Error('HTTP '+r.status);var j=await r.json();if(!j.ok)throw new Error('server tidak sehat');toast('Server terhubung ✓');}
-    else if(syncCfg.provider==='supabase'){var r2=await fetch(syncCfg.url.replace(/\/+$/,'')+'/rest/v1/pos_records?room=eq.'+encodeURIComponent(syncCfg.room)+'&limit=1',{headers:sbHeaders()});if(!r2.ok)throw new Error('HTTP '+r2.status);toast('Supabase OK ✓');}
-    else{var u=rtdbBase()+'/rooms/'+encodeURIComponent(syncCfg.room)+'/records.json'+(syncCfg.key?'?auth='+encodeURIComponent(syncCfg.key):'');var r3=await fetch(u,{headers:rtdbHeaders()});if(!r3.ok)throw new Error('HTTP '+r3.status);toast('SyncVault Cloud / Firebase OK ✓');}
+    if(syncCfg.provider==='cloud'){
+      if(!window.CloudAuth)throw new Error('Modul Cloud belum siap');
+      var rc=await window.CloudAuth.authFetch('/api/sync/status?room='+encodeURIComponent(syncCfg.room));
+      if(!rc.ok)throw new Error(await readHttpError(rc));
+      var st=await rc.json();
+      paintCloudStats(st);
+      toast('Cloud PostgreSQL terhubung ✓');
+    }
+    else if(syncCfg.provider==='local'){var r=await fetch(localBase()+'/api/health',{headers:localHeaders()});if(!r.ok)throw new Error(await readHttpError(r));var j=await r.json();if(!j.ok)throw new Error('server tidak sehat');toast('Server terhubung ✓');}
+    else if(syncCfg.provider==='supabase'){var r2=await fetch(syncCfg.url.replace(/\/+$/,'')+'/rest/v1/pos_records?room=eq.'+encodeURIComponent(syncCfg.room)+'&limit=1',{headers:sbHeaders()});if(!r2.ok)throw new Error(await readHttpError(r2));toast('Supabase OK ✓');}
+    else{var u=rtdbBase()+'/rooms/'+encodeURIComponent(syncCfg.room)+'/records.json'+(syncCfg.key?'?auth='+encodeURIComponent(syncCfg.key):'');var r3=await fetch(u,{headers:rtdbHeaders()});if(!r3.ok)throw new Error(await readHttpError(r3));toast('SyncVault Cloud / Firebase OK ✓');}
     syncNow(true);
   }catch(e){toast('Koneksi gagal: '+e.message,'error');}
 }
-window.addEventListener('online',function(){toast('Kembali online — menyinkronkan…','info');syncNow(false);});
-window.addEventListener('offline',function(){toast('Offline — data tetap tercatat lokal','warning');paintSyncPill();});
+window.addEventListener('online',function(){toast('Kembali online — menyinkronkan…','info');paintSyncPill();syncNow(false);});
+window.addEventListener('offline',function(){toast('Offline — data tetap tercatat lokal','warning');paintSyncPill();requestBgSync();});
 setInterval(function(){if(syncCfg.provider!=='off'&&navigator.onLine&&!syncState.busy&&(outbox.length||Date.now()-syncCfg.lastSync>45000))syncNow(false);},20000);
 document.addEventListener('visibilitychange',function(){if(!document.hidden&&syncCfg.provider!=='off'&&navigator.onLine)syncNow(false);});
 
@@ -2509,27 +2629,57 @@ function removeLogo(){logoData='';$('logoPrev').classList.add('hidden');$('logoH
 function toggleFeature(key,el){S.settings[key]=!S.settings[key];el.classList.toggle('on',S.settings[key]);}
 function saveStore(){S.store.name=$('setName').value.trim()||'CITRA ABADI';S.store.address=$('setAddress').value.trim();S.store.phone=$('setPhone').value.trim();S.store.footer=$('setFooter').value.trim();S.store.logo=logoData;trackMeta('store',S.store);persist();applyBrand();toast('Profil & logo disimpan ✓');}
 function saveSettings(){S.settings.taxRate=parseFloat($('setTax').value)||0;S.settings.printFormat=$('setPrint').value;trackMeta('settings',S.settings);persist();cartTax=S.settings.taxRate;renderCart();toast('Pengaturan disimpan ✓');}
+function paintCloudStats(st){
+  var el=$('cloudInfo');if(!el||!st)return;
+  var devHtml=(st.devices||[]).slice(0,5).map(function(d){return '<div>📱 <b>'+esc(d.deviceName||d.deviceId)+'</b> · '+esc(fmtDT(d.lastSeenAt))+'</div>';}).join('');
+  el.innerHTML='<div style="margin-top:8px;padding:10px;border-radius:10px;background:var(--bg2);border:1px solid var(--bd);font-size:12px;color:var(--mu);line-height:1.7"><div>☁️ Room <b>'+esc(st.room)+'</b> · <b>'+Number(st.activeRecords||0)+'</b> data aktif</div>'+devHtml+'</div>';
+}
 function renderSyncFields(){
   var p=$('syncProvider').value,h='',setup=$('syncSetup');
-  if(p==='local'){h='<div class="fg"><label>URL Server</label><input class="inp" id="syncUrl" placeholder="http://192.168.1.10:8080" value="'+esc(syncCfg.url||(/^https?:$/.test(location.protocol)?location.origin:''))+'"></div><div class="fg"><label>Room</label><input class="inp" id="syncRoom" value="'+esc(syncCfg.room)+'"></div><div class="fg"><label>Secret</label><input class="inp" id="syncKey" type="password" value="'+esc(syncCfg.key)+'"></div>';if(setup)setup.innerHTML='<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px"><button class="btn btn-outline btn-sm" onclick="nav(\'setup\')">🚀 Panduan</button><button class="btn btn-outline btn-sm" onclick="openAdmin()">📊 Dashboard</button><button class="btn btn-outline btn-sm" onclick="serverBackup()">📦 Backup</button></div><div id="srvInfo" style="margin-top:10px;font-size:12px;color:var(--mu);line-height:1.8"></div>';fetch(localBase()+'/api/health',{headers:localHeaders()}).then(function(r){return r.json();}).then(paintServerInfo).catch(function(){});}
-  else if(p==='supabase'){h='<div class="fg"><label>Project URL</label><input class="inp" id="syncUrl" value="'+esc(syncCfg.url)+'"></div><div class="fg"><label>Anon Key</label><input class="inp" id="syncKey" type="password" value="'+esc(syncCfg.key)+'"></div><div class="fg"><label>Room</label><input class="inp" id="syncRoom" value="'+esc(syncCfg.room)+'"></div>';if(setup)setup.innerHTML='<div class="code-box">create table if not exists pos_records (\n  id text primary key, room text not null, entity text not null,\n  "recordId" text, payload jsonb not null, updated_at bigint not null,\n  deleted boolean default false, device text);\ncreate index if not exists idx_room_upd on pos_records(room, updated_at);\nalter table pos_records enable row level security;\ncreate policy "room_all" on pos_records for all using (true) with check (true);</div><button class="btn btn-outline btn-sm" onclick="copySetup()">📋 Salin SQL</button>';}
+  if(p==='cloud'){
+    var cu=syncState.cloudUser||(window.CloudAuth?window.CloudAuth.getUser():null);
+    h='<div class="fg"><label>Room / Toko</label><input class="inp" id="syncRoom" placeholder="citra-abadi" value="'+esc(syncCfg.room)+'"></div>';
+    if(setup){
+      if(cu){
+        setup.innerHTML='<div style="margin-top:10px;padding:10px 12px;border-radius:10px;background:rgba(0,230,118,.08);border:1px solid rgba(0,230,118,.32);font-size:12px;display:flex;align-items:center;gap:10px;flex-wrap:wrap"><span style="flex:1;min-width:160px">✅ Terhubung sebagai <b>'+esc(cu.email||cu.displayName)+'</b></span><button class="btn btn-outline btn-sm" onclick="serverBackup()">📦 Backup</button><button class="btn btn-danger btn-sm" onclick="cloudSignOut()">Keluar</button></div><div id="cloudInfo"></div>';
+        if(navigator.onLine&&window.CloudAuth){window.CloudAuth.authFetch('/api/sync/status?room='+encodeURIComponent(syncCfg.room)).then(function(r){return r.ok?r.json():null;}).then(paintCloudStats).catch(function(){});}
+      }else{
+        setup.innerHTML='<div style="margin-top:10px;padding:12px;border-radius:10px;background:rgba(255,107,0,.09);border:1px solid rgba(255,107,0,.35);font-size:12px;color:var(--t);line-height:1.6">Masuk dengan akun Google agar data toko otomatis tersinkron ke semua HP/laptop tanpa tabrakan data.<div style="margin-top:10px"><button class="btn btn-primary btn-sm" onclick="cloudSignIn()">🔐 Masuk dengan Google</button></div></div>';
+      }
+    }
+  }
+  else if(p==='local'){h='<div class="fg"><label>URL Server</label><input class="inp" id="syncUrl" placeholder="http://192.168.1.10:8080" value="'+esc(syncCfg.url||(/^https?:$/.test(location.protocol)?location.origin:''))+'"></div><div class="fg"><label>Room</label><input class="inp" id="syncRoom" value="'+esc(syncCfg.room)+'"></div><div class="fg"><label>Secret</label><input class="inp" id="syncKey" type="password" value="'+esc(syncCfg.key)+'"></div>';if(setup)setup.innerHTML='<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px"><button class="btn btn-outline btn-sm" onclick="nav(\'setup\')">🚀 Panduan</button><button class="btn btn-outline btn-sm" onclick="openAdmin()">📊 Dashboard</button><button class="btn btn-outline btn-sm" onclick="serverBackup()">📦 Backup</button></div><div id="srvInfo" style="margin-top:10px;font-size:12px;color:var(--mu);line-height:1.8"></div>';fetch(localBase()+'/api/health',{headers:localHeaders()}).then(function(r){return r.json();}).then(paintServerInfo).catch(function(){});}
+  else if(p==='supabase'){h='<div class="fg"><label>Project URL</label><input class="inp" id="syncUrl" placeholder="https://xxxx.supabase.co" value="'+esc(syncCfg.url)+'"></div><div class="fg"><label>Anon Key</label><input class="inp" id="syncKey" type="password" value="'+esc(syncCfg.key)+'"></div><div class="fg"><label>Room</label><input class="inp" id="syncRoom" value="'+esc(syncCfg.room)+'"></div>';if(setup)setup.innerHTML='<div class="code-box">create table if not exists pos_records (\n  id text primary key, room text not null, entity text not null,\n  "recordId" text, payload jsonb not null, updated_at bigint not null,\n  deleted boolean default false, device text);\ncreate index if not exists idx_room_upd on pos_records(room, updated_at);\nalter table pos_records enable row level security;\ncreate policy "room_all" on pos_records for all using (true) with check (true);</div><button class="btn btn-outline btn-sm" onclick="copySetup()">📋 Salin SQL</button>';}
   else if(p==='firebase'){var curUrl=syncCfg.url||SYNCVAULT_URL;var warnSb=/supabase\.co/i.test(curUrl)?'<div style="margin-top:6px;padding:8px 10px;border-radius:8px;background:rgba(245,158,11,.15);border:1px solid rgba(245,158,11,.4);font-size:12px;color:#fbbf24">⚠ URL saat ini mengarah ke Supabase. Ganti dengan URL SyncVault Cloud: <b style="word-break:break-all">'+esc(SYNCVAULT_URL)+'</b></div>':'';h='<div class="fg"><label>Database URL (SyncVault Cloud / Firebase RTDB)</label><input class="inp" id="syncUrl" placeholder="'+esc(SYNCVAULT_URL)+'" value="'+esc(curUrl)+'"></div><div class="fg"><label>Auth Token</label><input class="inp" id="syncKey" type="password" placeholder="Tempel token dari SyncVault Cloud" value="'+esc(syncCfg.key)+'"></div><div class="fg"><label>Room</label><input class="inp" id="syncRoom" value="'+esc(syncCfg.room)+'"></div>'+warnSb;if(setup)setup.innerHTML='<div style="margin-top:8px;font-size:12px;color:var(--mu);line-height:1.6">Terhubung ke <b>SyncVault Cloud (PostgreSQL)</b>. Buat token di menu <b>Hubungkan Aplikasi</b> pada dashboard SyncVault Cloud, lalu tempel ke kolom Auth Token di atas.</div>';}
   else if(setup)setup.innerHTML='';
   $('syncFields').innerHTML=h;
 }
 function copySetup(){var t=document.querySelector('#syncSetup .code-box');if(t)copyText(t.textContent);}
-function saveSyncCfg(){syncCfg.provider=$('syncProvider').value;var u=$('syncUrl'),k=$('syncKey'),r=$('syncRoom');if(u){var rawU=u.value.trim().replace(/\/+$/,'');if(syncCfg.provider==='firebase')rawU=rawU.replace(/\/rooms\/.*$/i,'').replace(/\.json$/i,'');syncCfg.url=rawU;}if(k)syncCfg.key=k.value.trim();if(r)syncCfg.room=r.value.trim()||'citra-abadi';var d=$('syncDevice');if(d)syncCfg.device=d.value.trim();if(syncCfg.provider==='local'&&!syncCfg.url&&/^https?:$/.test(location.protocol))syncCfg.url=location.origin;saveSyncCfgLocal();paintSyncPill();renderSyncStatus();toast('Konfigurasi disimpan ✓');if(syncCfg.provider!=='off')syncNow(false);}
+function saveSyncCfg(){var prevRoom=syncCfg.room;syncCfg.provider=$('syncProvider').value;var u=$('syncUrl'),k=$('syncKey'),r=$('syncRoom');if(u){var rawU=u.value.trim().replace(/\/+$/,'');if(syncCfg.provider==='firebase')rawU=rawU.replace(/\/rooms\/.*$/i,'').replace(/\.json$/i,'');syncCfg.url=rawU;}if(k)syncCfg.key=k.value.trim();if(r)syncCfg.room=r.value.trim().replace(/[^a-zA-Z0-9_-]/g,'').slice(0,64)||'citra-abadi';if(syncCfg.room!==prevRoom){syncCfg.lastSeq=0;syncCfg.lastPull=0;}var d=$('syncDevice');if(d)syncCfg.device=d.value.trim();if(syncCfg.provider==='local'&&!syncCfg.url&&/^https?:$/.test(location.protocol))syncCfg.url=location.origin;saveSyncCfgLocal();paintSyncPill();renderSyncStatus();toast('Konfigurasi disimpan ✓');if(syncCfg.provider!=='off')syncNow(false);}
 function paintServerInfo(j){var e=$('srvInfo');if(!e||!j||!j.ok)return;e.innerHTML='✅ <b>'+esc(j.name)+' v'+esc(j.version)+'</b> · '+(j.https?'HTTPS':'HTTP')+' · port '+j.port+'<br>LAN: '+(j.lanUrls||[]).map(function(u){return '<a href="'+esc(u)+'" target="_blank" style="color:var(--n)">'+esc(u)+'</a>';}).join(' · ');window.__SRV=j;}
 function openAdmin(){var b=syncCfg.provider==='local'?localBase():(/^https?:$/.test(location.protocol)?location.origin:'');if(!b){toast('Isi URL server dulu','warning');return;}window.open(b+'/admin','_blank');}
-function serverBackup(){var b=syncCfg.provider==='local'?localBase():location.origin;window.open(b+'/api/backup?room='+encodeURIComponent(syncCfg.room)+(syncCfg.key?'&secret='+encodeURIComponent(syncCfg.key):''),'_blank');}
-function renderSyncStatus(){var el=$('syncStatus');if(!el)return;el.innerHTML='Status: <b>'+esc(syncState.status)+'</b> · Antrean: <b>'+outbox.length+'</b><br>Sync terakhir: '+(syncCfg.lastSync?esc(fmtDT(new Date(syncCfg.lastSync).toISOString())):'belum');paintSyncPill();}
+async function serverBackup(){
+  if(syncCfg.provider==='cloud'){
+    if(!window.CloudAuth||!window.CloudAuth.getUser()){toast('Masuk akun Google Cloud dulu','warning');return;}
+    try{
+      var r=await window.CloudAuth.authFetch('/api/backup?room='+encodeURIComponent(syncCfg.room));
+      if(!r.ok)throw new Error(await readHttpError(r));
+      var blob=await r.blob();
+      download(blob,'backup-cloud-'+syncCfg.room+'-'+dstr()+'.json','application/json');
+      toast('Backup Cloud diunduh ✓');
+    }catch(e){toast('Backup gagal: '+e.message,'error');}
+    return;
+  }
+  var b=syncCfg.provider==='local'?localBase():location.origin;window.open(b+'/api/backup?room='+encodeURIComponent(syncCfg.room)+(syncCfg.key?'&secret='+encodeURIComponent(syncCfg.key):''),'_blank');
+}
+function renderSyncStatus(){var el=$('syncStatus');if(!el)return;var lbl=syncCfg.provider==='cloud'?(syncState.cloudUser?'Terhubung':'Belum masuk'):syncState.status;el.innerHTML='Status: <b>'+esc(lbl)+'</b> · Antrean: <b>'+outbox.length+'</b><br>Sync terakhir: '+(syncCfg.lastSync?esc(fmtDT(new Date(syncCfg.lastSync).toISOString())):'belum');paintSyncPill();}
 function renderUsers(){
   $('usersList').innerHTML='<div class="mlist">'+S.users.map(function(u){return '<div class="mcard"><div class="bd"><div class="t">'+esc(u.name)+'</div><div class="m">@'+esc(u.username)+'</div><div class="tags"><span class="badge '+(u.role==='admin'?'b-ws':'b-cat')+'">'+esc(u.role.toUpperCase())+'</span>'+(u.username===currentUser.username?'<span class="badge b-ok">Anda</span>':'')+'</div></div><div class="acts"><button class="ibtn" onclick="openUserModal(\''+jsq(u.username)+'\')">✏️</button>'+(u.username!==currentUser.username?'<button class="ibtn del" onclick="delUser(\''+jsq(u.username)+'\')">🗑️</button>':'')+'</div></div>';}).join('')+'</div>';
 }
 function openUserModal(un){var u=un?S.users.find(function(x){return x.username===un;}):null;modal(u?'✏️ Edit Pengguna':'＋ Tambah Pengguna','<input type="hidden" id="umOld" value="'+(u?esc(u.username):'')+'"><div class="frow"><div class="fg"><label>Username *</label><input class="inp" id="umUser" value="'+(u?esc(u.username):'')+'"></div><div class="fg"><label>Nama *</label><input class="inp" id="umName" value="'+(u?esc(u.name):'')+'"></div></div><div class="frow"><div class="fg"><label>PIN '+(u?'(kosong = tetap)':'(6 digit) *')+'</label><input class="inp" id="umPin" type="password" inputmode="numeric" maxlength="6"></div><div class="fg"><label>Role</label><select class="inp" id="umRole"><option value="kasir" '+(u&&u.role==='kasir'?'selected':'')+'>Kasir</option><option value="admin" '+(u&&u.role==='admin'?'selected':'')+'>Admin</option></select></div></div>','<button class="btn btn-outline" onclick="closeModal()">Batal</button><button class="btn btn-primary" onclick="saveUser()">💾 Simpan</button>');setTimeout(function(){$('umUser').focus();},120);}
-function saveUser(){var old=$('umOld').value,un=$('umUser').value.trim(),nm=$('umName').value.trim(),pin=$('umPin').value.trim(),role=$('umRole').value;if(!un||!nm){toast('Username & nama wajib','error');return;}if(!old&&!/^\d{6}$/.test(pin)){toast('PIN harus 6 digit','error');return;}if(pin&&!/^\d{6}$/.test(pin)){toast('PIN harus 6 digit','error');return;}if(S.users.find(function(x){return x.username===un&&x.username!==old;})){toast('Username sudah dipakai','error');return;}if(old){var u=S.users.find(function(x){return x.username===old;});if(u.role==='admin'&&role!=='admin'&&S.users.filter(function(x){return x.role==='admin';}).length<=1){toast('Tidak bisa menurunkan admin terakhir','error');return;}u.username=un;u.name=nm;u.role=role;if(pin)u.pin=pin;if(currentUser.username===old)currentUser=u;}else S.users.push({username:un,name:nm,pin:pin,role:role});saveLocal();closeModal();renderUsers();toast('Pengguna disimpan ✓');}
-function delUser(un){if(un===currentUser.username){toast('Tidak bisa hapus akun sendiri','error');return;}var u=S.users.find(function(x){return x.username===un;});if(u.role==='admin'&&S.users.filter(function(x){return x.role==='admin';}).length<=1){toast('Tidak bisa hapus admin terakhir','error');return;}if(!confirm('Hapus pengguna "'+un+'"?'))return;S.users=S.users.filter(function(x){return x.username!==un;});saveLocal();renderUsers();toast('Pengguna dihapus');}
-function changeMyPin(){var pin=$('newPin').value.trim();if(!/^\d{6}$/.test(pin)){toast('PIN harus 6 digit','error');return;}currentUser.pin=pin;saveLocal();$('newPin').value='';toast('PIN berhasil diubah ✓');}
+function saveUser(){var old=$('umOld').value,un=$('umUser').value.trim(),nm=$('umName').value.trim(),pin=$('umPin').value.trim(),role=$('umRole').value;if(!un||!nm){toast('Username & nama wajib','error');return;}if(!old&&!/^\d{6}$/.test(pin)){toast('PIN harus 6 digit','error');return;}if(pin&&!/^\d{6}$/.test(pin)){toast('PIN harus 6 digit','error');return;}if(S.users.find(function(x){return x.username===un&&x.username!==old;})){toast('Username sudah dipakai','error');return;}if(old){var u=S.users.find(function(x){return x.username===old;});if(u.role==='admin'&&role!=='admin'&&S.users.filter(function(x){return x.role==='admin';}).length<=1){toast('Tidak bisa menurunkan admin terakhir','error');return;}var oldId=u.id||('u:'+old);if(old!==un){track('users',{id:oldId},true);}u.id='u:'+un;u.username=un;u.name=nm;u.role=role;if(pin)u.pin=pin;track('users',u);if(currentUser.username===old)currentUser=u;}else{var nu={id:'u:'+un,username:un,name:nm,pin:pin,role:role};S.users.push(nu);track('users',nu);}persist();closeModal();renderUsers();toast('Pengguna disimpan ✓');}
+function delUser(un){if(un===currentUser.username){toast('Tidak bisa hapus akun sendiri','error');return;}var u=S.users.find(function(x){return x.username===un;});if(u.role==='admin'&&S.users.filter(function(x){return x.role==='admin';}).length<=1){toast('Tidak bisa hapus admin terakhir','error');return;}if(!confirm('Hapus pengguna "'+un+'"?'))return;track('users',{id:u.id||('u:'+un)},true);S.users=S.users.filter(function(x){return x.username!==un;});persist();renderUsers();toast('Pengguna dihapus');}
+function changeMyPin(){var pin=$('newPin').value.trim();if(!/^\d{6}$/.test(pin)){toast('PIN harus 6 digit','error');return;}currentUser.pin=pin;currentUser.id=currentUser.id||('u:'+currentUser.username);track('users',currentUser);persist();$('newPin').value='';toast('PIN berhasil diubah ✓');}
 function exportBackup(){download(JSON.stringify(S,null,2),'backup-citra-abadi-'+dstr()+'.json','application/json');toast('Backup JSON diunduh ✓');}
 function importBackup(input){var f=input.files[0];if(!f)return;var r=new FileReader();r.onload=function(ev){try{var d=JSON.parse(ev.target.result);if(!d.products||!d.users)throw new Error('Format tidak valid');if(!confirm('Import akan menimpa data saat ini. Lanjutkan?'))return;S=normalize(d);saveLocal();applyBrand();buildNav();nav('kasir');toast('Data berhasil diimport ✓');}catch(e){toast('File backup tidak valid','error');}};r.readAsText(f);input.value='';}
 function resetAll(){if(!confirm('HAPUS SEMUA DATA? Tidak dapat dibatalkan!'))return;if(!confirm('Yakin? Semua akan direset.'))return;S=seed();outbox=[];saveLocal();currentUser=S.users[0];applyBrand();buildNav();nav('kasir');toast('Semua data direset');}
@@ -2679,12 +2829,29 @@ document.addEventListener('keydown',function(e){
 var deferredPrompt=null;
 function makeIcon(size){var c=document.createElement('canvas');c.width=size;c.height=size;var x=c.getContext('2d'),r=size/8;x.beginPath();x.moveTo(r,0);x.arcTo(size,0,size,size,r);x.arcTo(size,size,0,size,r);x.arcTo(0,size,0,0,r);x.arcTo(0,0,size,0,r);x.closePath();x.fillStyle='#ff6b00';x.fill();var x0=size*.28,x1=size*.72,y0=size*.16,y1=size*.84;x.fillStyle='#141a28';x.fillRect(x0,y0,x1-x0,y1-y0);var lw=Math.max(2,size/40);for(var k=0;k<4;k++){var ly=y0+size*.10+k*size*.15;x.fillStyle=k<3?'#00e5ff':'#ff8c1a';x.fillRect(x0+size*.07,ly,(x1-x0)-size*.14,lw);}return c.toDataURL('image/png');}
 function setupPWA(){
-  try{var i192=makeIcon(192),i512=makeIcon(512),m={name:'CITRA ABADI — Kasir UMKM',short_name:'CITRA POS',start_url:location.href.split('#')[0],scope:location.href.split('#')[0].replace(/[^\/]*$/,''),display:'standalone',background_color:'#0a0e17',theme_color:'#ff6b00',icons:[{src:i192,sizes:'192x192',type:'image/png',purpose:'any'},{src:i512,sizes:'512x512',type:'image/png',purpose:'any maskable'}]},l=document.createElement('link');l.rel='manifest';l.href='data:application/manifest+json;charset=utf-8,'+encodeURIComponent(JSON.stringify(m));document.head.appendChild(l);var at=document.createElement('link');at.rel='apple-touch-icon';at.href=i192;document.head.appendChild(at);}catch(e){}
-  if(/^https?:$/.test(location.protocol)&&'serviceWorker' in navigator&&window.isSecureContext)fetch('/sw.js',{method:'HEAD'}).then(function(r){if(r.ok)navigator.serviceWorker.register('/sw.js',{scope:'/'}).then(function(reg){window.__SW_REG=reg;slog('service worker aktif');}).catch(function(){});}).catch(function(){});
+  if(/^https?:$/.test(location.protocol)&&'serviceWorker' in navigator&&window.isSecureContext){
+    navigator.serviceWorker.register('/sw.js',{scope:'/'}).then(function(reg){
+      window.__SW_REG=reg;
+      slog('service worker aktif (offline siap)');
+      if(outbox.length)requestBgSync();
+    }).catch(function(){});
+    navigator.serviceWorker.addEventListener('message',function(ev){
+      if(ev.data&&ev.data.type==='POS_SYNC_NOW')syncNow(false);
+    });
+  }
 }
 window.addEventListener('beforeinstallprompt',function(e){e.preventDefault();deferredPrompt=e;window.__installEvt=e;$('installBtn').classList.add('show');if(page==='setup')refreshSetup(false);});
 window.addEventListener('appinstalled',function(){deferredPrompt=null;window.__installEvt=null;toast('Aplikasi terpasang 🎉');$('installBtn').classList.remove('show');});
-function installPWA(){var ev=deferredPrompt||window.__installEvt;if(ev){ev.prompt();ev.userChoice.then(function(){deferredPrompt=null;window.__installEvt=null;});}else{nav('setup');toast('Gunakan ikon ⊕ di address bar atau ⋮ → Instal aplikasi','info');}}
+function installPWA(){
+  var ev=deferredPrompt||window.__installEvt;
+  if(ev){ev.prompt();ev.userChoice.then(function(){deferredPrompt=null;window.__installEvt=null;});return;}
+  var isIOS=/iphone|ipad|ipod/i.test(navigator.userAgent);
+  if(isIOS){
+    modal('📲 Pasang di iPhone / iPad','<p style="font-size:13px;line-height:1.8;color:var(--t)">1. Ketuk tombol <b>Share (Bagikan)</b> di toolbar Safari.<br>2. Gulir ke bawah lalu pilih <b>Add to Home Screen (Tambah ke Layar Utama)</b>.<br>3. Aplikasi siap dipakai offline seperti aplikasi asli.</p>','<button class="btn btn-primary" onclick="closeModal()">Mengerti</button>');
+    return;
+  }
+  nav('setup');toast('Gunakan ikon ⊕ di address bar atau ⋮ → Instal aplikasi','info');
+}
 
 /* ============ INIT ============ */
 (async function init(){
@@ -2701,13 +2868,22 @@ function installPWA(){var ev=deferredPrompt||window.__installEvt;if(ev){ev.promp
   $('topDate').textContent=new Date().toLocaleDateString('id-ID',{weekday:'long',day:'numeric',month:'long',year:'numeric'});
   cartTax=S.settings.taxRate||0;paintSyncPill();
   if(isMobile()){document.body.dataset.sb='full';$('sidebar').classList.remove('open');$('scrim').classList.remove('on');$('hamBtn').textContent='☰';}
+  if(window.CloudAuth){
+    window.CloudAuth.onAuthChange(function(u){
+      var wasSignedIn=!!syncState.cloudUser;
+      syncState.cloudUser=u;
+      paintSyncPill();
+      if(page==='pengaturan'){renderSyncFields();renderSyncStatus();}
+      if(u&&!wasSignedIn&&syncCfg.provider==='cloud'&&navigator.onLine){syncNow(false);}
+    });
+  }
   if(/^https?:$/.test(location.protocol)){
     fetch(location.origin+'/api/health').then(function(r){return r.json();}).then(function(j){
       if(!j||!j.ok)return;window.__SRV=j;
-      if(j.name!=='SyncVault Cloud'&&(syncCfg.provider==='local'&&!syncCfg.url)){syncCfg.provider='local';syncCfg.url=location.origin;if(!syncCfg.device)syncCfg.device=(navigator.platform||'Perangkat');saveSyncCfgLocal();paintSyncPill();toast('Server laptop terdeteksi — database pusat aktif ✓');syncNow(false);}
+      if(!j.cloud&&j.name!=='SyncVault Cloud'&&(syncCfg.provider==='local'&&!syncCfg.url)){syncCfg.provider='local';syncCfg.url=location.origin;if(!syncCfg.device)syncCfg.device=(navigator.platform||'Perangkat');saveSyncCfgLocal();paintSyncPill();syncNow(false);}
     }).catch(function(){});
   }
-  if(syncCfg.provider!=='off'&&navigator.onLine)setTimeout(function(){syncNow(false);},1500);
+  if(syncCfg.provider!=='off'&&syncCfg.provider!=='cloud'&&navigator.onLine)setTimeout(function(){syncNow(false);},1500);
 })();
 var rzT=null;
 window.addEventListener('resize',function(){
